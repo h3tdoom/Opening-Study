@@ -210,6 +210,14 @@ sel_pl.forEach(el=>el.onchange=async()=>{if(busy){el.checked=!el.checked;return}
   catch(e){if(id===loading)$('msg').textContent=e.message}
 });
 per.onchange=()=>{const el=sel_pl.find(x=>x.checked);if(el&&!busy){el.onchange()}};
+/* one entry per opening; only the Sicilian is split, by the ECO code of the game */
+const SICILIAN=[[21,'Other lines'],[22,'Alapin'],[26,'Closed'],[29,'Other lines'],[31,'Rossolimo and other 2...Nc6'],[32,'Other lines'],[33,'Sveshnikov'],[39,'Accelerated Dragon'],[40,'Other lines'],[43,'Kan'],[49,'Taimanov'],[50,'Other lines'],[52,'Moscow'],[59,'Classical'],[69,'Richter-Rauzer'],[79,'Dragon'],[89,'Scheveningen'],[99,'Najdorf']];
+function openingOf(code,moves){
+  const c=/^B(\d\d)/.exec(code||'');
+  if(c&&+c[1]>=20)return 'Sicilian: '+SICILIAN.find(r=>+c[1]<=r[0])[1];
+  const [family,variation]=(ecoName(moves.slice(0,30)).split(',')[0]||'Other').split(': ');
+  return family.startsWith('Sicilian')?'Sicilian: '+(variation||'Other lines').replace(/ Variation$/,''):family;
+}
 async function index(me){
   if(!parsed){
     const list=[],seen={},dup=new Set();
@@ -220,7 +228,7 @@ async function index(me){
         for(const n of new Set([w,b]))if(n&&n!=='?')seen[n]=(seen[n]||0)+1;
         const moves=c.history().slice(0,80),id=[w,b,h.Date,h.Round,moves.join(' ')].join('|');
         if(dup.has(id))continue;dup.add(id);
-        list.push({w,b,moves,op:ecoName(moves.slice(0,30)).split(',')[0]||'Other'})}
+        list.push({w,b,moves,op:openingOf(h.ECO,moves)})}
       if(i%25===0){$('msg').textContent=`Reading game ${i+1} of ${games.length}`;await sleep(0)}
     }
     const top=Object.entries(seen).sort((a,b)=>b[1]-a[1]),n=list.length;
@@ -234,12 +242,8 @@ async function index(me){
   const tally={};
   for(const g of mine)tally[g.op]=(tally[g.op]||0)+1;
   const pick=tally[sel_op.value]?sel_op.value:'';
-  /* one entry per variation, under its opening's heading */
-  const groups={};
-  for(const [op,n] of Object.entries(tally).sort((a,b)=>a[0].localeCompare(b[0]))){const [family,variation]=op.split(': ');
-    (groups[family]=groups[family]||[]).push(new Option(`${variation||'Other lines'} (${n})`,op))}
   sel_op.replaceChildren(new Option(`All openings (${mine.length} games)`,''),
-    ...Object.entries(groups).map(([family,options])=>{const g=document.createElement('optgroup');g.label=family;g.append(...options);return g}));
+    ...Object.entries(tally).sort((a,b)=>a[0].localeCompare(b[0])).map(([op,n])=>new Option(`${op} (${n})`,op)));
   sel_op.value=pick;sel_op.hidden=false;
   if(book&&bookSide===me+pick)return;
   const map=new Map();used=0;
