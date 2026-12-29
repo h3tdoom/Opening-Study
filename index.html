@@ -127,7 +127,10 @@ function analyse(fen,only,ms){const time=ms||$('speed').value||200,id=fen+only+t
   sf.postMessage('position fen '+fen);sf.postMessage('go movetime '+time+(only?' searchmoves '+only:''))})}
 const uci=m=>m.from+m.to+(m.promotion||'');
 const seen=new Map();let asked=0;
+let repoBook;
+const loadBook=()=>repoBook||(repoBook=fetch('book.json').then(r=>r.ok?r.json():{}).catch(()=>({})));
 async function lichess(fen){
+  const own=(await loadBook())[key(fen)];if(own)return own.map(([san,n])=>({san,n}));
   if(seen.has(fen))return seen.get(fen);
   try{const c=JSON.parse(localStorage.getItem('lx:'+fen));if(c){seen.set(fen,c);return c}}catch(e){}
   const t=$('tok').value.trim();if(!t)throw Error('Add your Lichess token first.');
