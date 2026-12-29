@@ -34,7 +34,7 @@ section>*{flex:none}.row{margin:5px 0}button,select,input{padding:8px}
 <button id="copy">Copy lines as PGN</button></section>
 <div id="set" hidden><div class="row"><label>You play<select id="me"><option value="w">White</option><option value="b">Black</option></select></label>
 <label>Line length<select id="len"><option value="6">6 moves deep</option><option value="10" selected>10 moves deep</option><option value="14">14 moves deep</option><option value="20">20 moves deep</option></select></label>
-<label>Lines<select id="count"><option>4</option><option selected>8</option><option>12</option><option>20</option></select></label></div>
+<label>Lines<select id="count"><option>4</option><option selected>8</option><option>12</option><option>20</option><option value="35">Masterclass (35)</option><option value="custom">Custom</option></select></label><label id="customBox" hidden>How many (max 50)<input id="custom" type="number" inputmode="numeric" min="1" max="50" value="50"></label></div>
 <label>Engine speed<select id="speed"><option value="200">Fast</option><option value="800">Stronger, slower</option></select></label>
 <div class="row"><label>Drop lines worse than<select id="limit"><option value="1">1 pawn</option><option value="2" selected>2 pawns</option><option value="3">3 pawns</option></select></label></div>
 <label>Lichess token<input id="tok" type="password" autocomplete="off"></label>
@@ -102,10 +102,10 @@ async function engine(){
 }
 /* score is in pawns for the side to move */
 const done=new Map();
-function analyse(fen,only){const time=$('speed').value||200,id=fen+only+time;
+function analyse(fen,only,ms){const time=ms||$('speed').value||200,id=fen+only+time;
   if(done.has(id))return Promise.resolve(done.get(id));
   return new Promise(ok=>{let score=0,pv=[];
-  onLine=l=>{const s=l.match(/score (cp|mate) (-?\d+)/);if(s)score=s[1]==='cp'?s[2]/100:(s[2]>0?100:-100);
+  onLine=l=>{if(/(lower|upper)bound/.test(l))return;const s=l.match(/score (cp|mate) (-?\d+)/);if(s)score=s[1]==='cp'?s[2]/100:(s[2]>0?100:-100);
     const v=l.match(/ pv (.+)/);if(v)pv=v[1].split(' ');
     if(l.startsWith('bestmove')){const out={best:l.split(' ')[1],score,pv};done.set(id,out);ok(out)}};
   sf.postMessage('position fen '+fen);sf.postMessage('go movetime '+time+(only?' searchmoves '+only:''))})}
@@ -168,7 +168,7 @@ function gambitMap(me){const map=new Map();
   return map}
 async function run(source,gm){
   if(busy)return;busy=true;found=[];$('lines').innerHTML='';
-  const start=game.history(),me=$('me').value,max=start.length+2*$('len').value,want=+$('count').value;
+  const start=game.history(),me=$('me').value,max=start.length+2*$('len').value,want=$('count').value==='custom'?Math.min(50,Math.max(1,Math.round(+$('custom').value)||1)):+$('count').value;
   let queue=[],dropped=0;
   try{
     loadEco();
@@ -180,8 +180,8 @@ async function run(source,gm){
     while(queue.length){
       const line=queue.shift(),g=new Chess();line.h.forEach(s=>g.move(s));
       $('msg').textContent=`Working on line ${found.length+1}: move ${Math.ceil((line.h.length+1)/2)}`;
-      if(line.h.length>=max||g.game_over()){const e=await analyse(g.fen());
-        if((g.turn()===me?e.score:-e.score)< -$('limit').value)dropped++;else add(line);continue}
+      if(line.h.length>=max||g.game_over()){$('msg').textContent=`Double-checking line ${found.length+1}`;
+        if(await safe(line.h,start.length,me))add(line);else dropped++;continue}
       let moves=await source(g.fen()),filler=false;
       if(!moves.length)moves=ecoMoves(g.fen()).slice(0,1);
       if(!moves.length){const a=await analyse(g.fen()),t=new Chess(g.fen()),m=t.move({from:a.best.slice(0,2),to:a.best.slice(2,4),promotion:a.best[4]});
@@ -193,6 +193,7 @@ async function run(source,gm){
         let only=forced&&uci(new Chess(g.fen()).move(forced.san)),best=await analyse(g.fen(),only),pick=forced||null,note='';
         if(forced){const free=await analyse(g.fen());
           if(free.score-best.score>$('limit').value){pick=null;only=null;best=free}else note=forced.name+' move. '}
+        if(best.score< -$('limit').value&&!only){dropped++;continue}
         const cands=forced?[]:gm?(filler?[]:moves):ecoMoves(g.fen());
         for(const c of cands.slice(0,3)){const t=new Chess(g.fen()),m=t.move(c.san,{sloppy:true});
           const a=await analyse(g.fen(),uci(m));
@@ -211,8 +212,21 @@ async function run(source,gm){
       }
     }
     $('msg').textContent=found.length?`${found.length} lines ready${gm?` from ${read} of ${games.length} games`:''}. Tap one to see it.`+(dropped?` Dropped ${dropped} losing lines.`:''):(dropped?`All ${dropped} lines were worse than your limit.`:'No lines found from this position.');
-  }catch(e){queue.filter(l=>l.h.length>start.length).forEach(add);$('msg').textContent=(e.message||'Could not load the engine or data.')+(found.length?` Kept ${found.length} partial lines.`:'')}
+  }catch(e){$('msg').textContent=(e.message||'Could not load the engine or data.')+(found.length?` Kept ${found.length} partial lines.`:'')}
   busy=false;
+}
+async function safe(h,from,me){
+  const g=new Chess(),limit=+$('limit').value,ms=Math.max(700,+$('speed').value||0);
+  for(let i=0;i<=h.length;i++){
+    if(i>=from){
+      let score;
+      if(g.game_over())score=g.in_checkmate()?-100:0;
+      else score=(await analyse(g.fen(),undefined,ms)).score;
+      if((g.turn()===me?score:-score)< -limit)return false;
+    }
+    if(i<h.length)g.move(h[i]);
+  }
+  return true;
 }
 function add(line){
   found.push(line);const b=document.createElement('button');b.className='line';
@@ -221,6 +235,7 @@ function add(line){
   b.onclick=()=>{if(busy)return;game.reset();line.h.forEach(x=>game.move(x));draw();$('why').innerText=line.notes.join('\n');$('why').scrollTop=0};
   $('lines').append(b);
 }
+$('count').onchange=()=>$('customBox').hidden=$('count').value!=='custom';
 $('gen').onclick=()=>run(lichess,false);
 $('gm').onclick=()=>games.length?run(gmMoves,true):($('msg').textContent='Choose a PGN file in Settings first.',$('set').hidden=false);
 $('copy').onclick=()=>navigator.clipboard.writeText(found.map((l,i)=>`[Event "Line ${i+1}"]\n\n`+l.h.map((s,j)=>(j%2?'':j/2+1+'. ')+s).join(' ')+' *').join('\n\n')).then(()=>$('msg').textContent='Copied.');
