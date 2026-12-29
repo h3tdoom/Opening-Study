@@ -60,7 +60,7 @@ $('tok').value=localStorage.getItem('tok')||'';
 $('tok').onchange=()=>localStorage.setItem('tok',$('tok').value.trim());
 
 let sf,onLine;
-const CDN='https://cdn.jsdelivr.net/npm/stockfish@19.0.2/bin/stockfish-19-';
+const CDN='https://unpkg.com/stockfish@19.0.2/bin/stockfish-19-';
 async function blobWorker(name,wasm){
   const r=await fetch(CDN+name+'.js');if(!r.ok)throw Error('download '+r.status);
   const url=URL.createObjectURL(new Blob([await r.blob()],{type:'text/javascript'}));
