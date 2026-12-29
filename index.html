@@ -34,7 +34,7 @@ section>*{flex:none}.row{margin:5px 0}button,select,input{padding:8px}
 <button id="copy">Copy lines as PGN</button></section>
 <div id="set" hidden><div class="row"><label>You play<select id="me"><option value="w">White</option><option value="b">Black</option></select></label>
 <label>Line length<select id="len"><option value="6">6 moves deep</option><option value="10" selected>10 moves deep</option><option value="14">14 moves deep</option><option value="20">20 moves deep</option></select></label>
-<label>Lines<select id="count"><option>4</option><option selected>8</option><option>12</option><option>20</option><option value="35">Masterclass (35)</option><option value="custom">Custom</option></select></label><label id="customBox" hidden>How many (max 50)<input id="custom" type="number" inputmode="numeric" min="1" max="50" value="50"></label></div>
+<label>Lines<select id="count"><option>4</option><option selected>8</option><option>12</option><option>20</option><option value="35">Masterclass (35)</option><option value="custom">Custom</option></select></label><label id="customBox" hidden>How many (max 100)<input id="custom" type="number" inputmode="numeric" min="1" max="100" value="100"></label></div>
 <label>Engine speed<select id="speed"><option value="200">Fast</option><option value="800">Stronger, slower</option></select></label>
 <div class="row"><label>Drop lines worse than<select id="limit"><option value="1">1 pawn</option><option value="2" selected>2 pawns</option><option value="3">3 pawns</option></select></label></div>
 <label>Lichess token<input id="tok" type="password" autocomplete="off"></label>
@@ -85,7 +85,7 @@ $('me').onchange=()=>{flip=$('me').value==='b';draw()};
 $('tok').value=localStorage.getItem('tok')||'';
 $('tok').onchange=()=>localStorage.setItem('tok',$('tok').value.trim());
 
-let sf,onLine;
+const pool=[],idle=[],waiting=[];
 loadEco().then(()=>draw()).catch(e=>$('msg').textContent=e.message);
 const CDN='https://unpkg.com/stockfish@19.0.2/bin/stockfish-19-';
 async function blobWorker(name,wasm){
@@ -97,25 +97,30 @@ function boot(w){return new Promise((ok,no)=>{
   const fail=why=>{clearTimeout(t);w.terminate();no(Error(why))};
   const t=setTimeout(()=>fail('no answer'),20000);
   w.onerror=e=>{e.preventDefault();fail(e.message||'worker error')};
-  w.onmessage=e=>{if(String(e.data).includes('uciok')){clearTimeout(t);w.onerror=null;w.onmessage=m=>onLine&&onLine(String(m.data));ok(w)}};
+  w.onmessage=e=>{if(String(e.data).includes('uciok')){clearTimeout(t);w.onerror=null;w.onmessage=null;ok(w)}};
   w.postMessage('uci');
 })}
 async function engine(){
-  if(sf)return;
+  if(pool.length)return;
   const tries=[()=>new Worker('stockfish-19-lite-single.js'),()=>blobWorker('lite-single',true),()=>blobWorker('asm')];
-  let error;
-  for(const make of tries){try{sf=await boot(await make());return}catch(e){error=e.message}}
-  throw Error('Stockfish did not start: '+error);
+  let error,make;
+  for(const t of tries){try{const w=await boot(await t());pool.push(w);make=t;break}catch(e){error=e.message}}
+  if(!make)throw Error('Stockfish did not start: '+error);
+  const size=Math.max(1,Math.min(4,(navigator.hardwareConcurrency||2)-1));
+  while(pool.length<size){try{pool.push(await boot(await make()))}catch(e){break}}
+  idle.push(...pool);
 }
+const free=w=>waiting.length?waiting.shift()(w):idle.push(w);
+const take=()=>idle.length?Promise.resolve(idle.pop()):new Promise(ok=>waiting.push(ok));
 /* score is in pawns for the side to move */
 const done=new Map();
 function analyse(fen,only,ms){const time=ms||$('speed').value||200,id=fen+only+time;
-  if(done.has(id))return Promise.resolve(done.get(id));
-  return new Promise(ok=>{let score=0,pv=[];
-  onLine=l=>{if(/(lower|upper)bound/.test(l))return;const s=l.match(/score (cp|mate) (-?\d+)/);if(s)score=s[1]==='cp'?s[2]/100:(s[2]>0?100:-100);
-    const v=l.match(/ pv (.+)/);if(v)pv=v[1].split(' ');
-    if(l.startsWith('bestmove')){const out={best:l.split(' ')[1],score,pv};done.set(id,out);ok(out)}};
-  sf.postMessage('position fen '+fen);sf.postMessage('go movetime '+time+(only?' searchmoves '+only:''))})}
+  if(!done.has(id))done.set(id,take().then(w=>new Promise(ok=>{let score=0,pv=[];
+    w.onmessage=e=>{const l=String(e.data);if(/(lower|upper)bound/.test(l))return;const s=l.match(/score (cp|mate) (-?\d+)/);if(s)score=s[1]==='cp'?s[2]/100:(s[2]>0?100:-100);
+      const v=l.match(/ pv (.+)/);if(v)pv=v[1].split(' ');
+      if(l.startsWith('bestmove')){free(w);ok({best:l.split(' ')[1],score,pv})}};
+    w.postMessage('position fen '+fen);w.postMessage('go movetime '+time+(only?' searchmoves '+only:''))})));
+  return done.get(id)}
 const uci=m=>m.from+m.to+(m.promotion||'');
 
 const seen=new Map();let asked=0;
@@ -123,7 +128,7 @@ async function lichess(fen){
   if(seen.has(fen))return seen.get(fen);
   try{const c=JSON.parse(localStorage.getItem('lx:'+fen));if(c){seen.set(fen,c);return c}}catch(e){}
   const t=$('tok').value.trim();if(!t)throw Error('Add your Lichess token first.');
-  await sleep(Math.max(0,600-(Date.now()-asked)));asked=Date.now();
+  asked=Math.max(Date.now(),asked+600);await sleep(asked-Date.now());
   const get=()=>fetch('https://explorer.lichess.org/lichess?moves=8&speeds=blitz,rapid,classical&ratings=1600,1800,2000,2200,2500&fen='+encodeURIComponent(fen),{headers:{Authorization:'Bearer '+t}});
   let r=await get();
   if(r.status===429){$('msg').textContent='Lichess asked us to slow down. Waiting 1 minute.';await sleep(61000);r=await get()}
@@ -175,7 +180,7 @@ function gambitMap(me){const map=new Map();
   return map}
 async function run(source,gm){
   if(busy)return;busy=true;found=[];$('lines').innerHTML='';
-  const start=game.history(),me=$('me').value,max=start.length+2*$('len').value,want=$('count').value==='custom'?Math.min(50,Math.max(1,Math.round(+$('custom').value)||1)):+$('count').value;
+  const start=game.history(),me=$('me').value,max=start.length+2*$('len').value,want=$('count').value==='custom'?Math.min(100,Math.max(1,Math.round(+$('custom').value)||1)):+$('count').value;
   let queue=[],dropped=0;
   try{
     $('msg').textContent='Loading openings';await loadEco();
@@ -184,11 +189,11 @@ async function run(source,gm){
     const gmap=gambitMap(me);
     queue=[{h:start,notes:[],share:'',q:want}];
     if(gm&&!(await gmMoves((()=>{const g=new Chess();start.forEach(x=>g.move(x));return g.fen()})())).length)throw Error(`None of your ${read} readable games reach this position. Try fewer starting moves.`);
-    while(queue.length){
-      const line=queue.shift(),g=new Chess();line.h.forEach(s=>g.move(s));
-      $('msg').textContent=`Working on line ${found.length+1}: move ${Math.ceil((line.h.length+1)/2)}`;
-      if(line.h.length>=max||g.game_over()){$('msg').textContent=`Double-checking line ${found.length+1}`;
-        if(await safe(line.h,start.length,me))add(line);else dropped++;continue}
+    const step=async line=>{
+      const g=new Chess();line.h.forEach(s=>g.move(s));
+      $('msg').textContent=`${found.length} of ${want} lines done. Now on move ${Math.ceil((line.h.length+1)/2)}`;
+      if(line.h.length>=max||g.game_over()){$('msg').textContent=`${found.length} of ${want} lines done. Double-checking`;
+        if(await safe(line.h,start.length,me))add(line);else dropped++;return}
       let moves=await source(g.fen()),filler=false;
       if(!moves.length)moves=ecoMoves(g.fen()).slice(0,1);
       if(!moves.length){const a=await analyse(g.fen()),t=new Chess(g.fen()),m=t.move({from:a.best.slice(0,2),to:a.best.slice(2,4),promotion:a.best[4]});
@@ -200,7 +205,7 @@ async function run(source,gm){
         let only=forced&&uci(new Chess(g.fen()).move(forced.san)),best=await analyse(g.fen(),only),pick=forced||null,note='';
         if(forced){const free=await analyse(g.fen());
           if(free.score-best.score>$('limit').value){pick=null;only=null;best=free}else note=forced.name+' move. '}
-        if(best.score< -$('limit').value&&!only){dropped++;continue}
+        if(best.score< -$('limit').value&&!only){dropped++;return}
         const cands=forced?[]:gm?(filler?[]:moves):ecoMoves(g.fen());
         for(const c of cands.slice(0,3)){const t=new Chess(g.fen()),m=t.move(c.san,{sloppy:true});
           const a=await analyse(g.fen(),uci(m));
@@ -218,22 +223,27 @@ async function run(source,gm){
         queue.unshift(...top.map((c,i)=>({...line,q:quota[i],h:[...line.h,c.san],share:line.share||(top.length>1?`${c.san} played ${Math.round(c.n/total*100)}%`:'')})));
       }
     }
+    let failed=null;const running=new Set();
+    while((queue.length&&!failed)||running.size){
+      while(!failed&&queue.length&&running.size<pool.length){
+        const task=step(queue.shift()).catch(e=>{failed=failed||e}).finally(()=>running.delete(task));running.add(task)}
+      await Promise.race(running);
+    }
+    if(failed)throw failed;
     $('msg').textContent=found.length?`${found.length} lines ready${gm?` from ${read} of ${games.length} games`:''}. Tap one to see it.`+(dropped?` Dropped ${dropped} losing lines.`:''):(dropped?`All ${dropped} lines were worse than your limit.`:'No lines found from this position.');
   }catch(e){$('msg').textContent=(e.message||'Could not load the engine or data.')+(found.length?` Kept ${found.length} partial lines.`:'')}
   busy=false;
 }
 async function safe(h,from,me){
-  const g=new Chess(),limit=+$('limit').value,ms=Math.max(700,+$('speed').value||0);
+  const g=new Chess(),limit=+$('limit').value,ms=Math.max(700,+$('speed').value||0),checks=[];
   for(let i=0;i<=h.length;i++){
     if(i>=from){
-      let score;
-      if(g.game_over())score=g.in_checkmate()?-100:0;
-      else score=(await analyse(g.fen(),undefined,ms)).score;
-      if((g.turn()===me?score:-score)< -limit)return false;
+      const mine=g.turn()===me,over=g.game_over(),mated=g.in_checkmate();
+      checks.push((over?Promise.resolve({score:mated?-100:0}):analyse(g.fen(),undefined,ms)).then(a=>(mine?a.score:-a.score)>= -limit));
     }
     if(i<h.length)g.move(h[i]);
   }
-  return true;
+  return (await Promise.all(checks)).every(Boolean);
 }
 function add(line){
   found.push(line);const b=document.createElement('button');b.className='line';
