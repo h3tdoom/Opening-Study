@@ -195,9 +195,11 @@ async function run(source,gm){
     $('msg').textContent='Loading openings';await loadEco();
     $('msg').textContent='Starting Stockfish';await engine();
     if(gm)await index(me);
-    queue=[{h:start,notes:[],share:'',q:want}];
+    queue=[{h:start,notes:[],share:'',q:want,p:1}];
+    const spare=[]; /* replies not used yet, to make up any shortfall */
     if(gm&&!(await gmMoves((()=>{const g=new Chess();start.forEach(x=>g.move(x));return g.fen()})())).length)throw Error(`None of the ${used} games for your colour reach this position. Try fewer starting moves.`);
-    while(queue.length){
+    while(found.length<want){
+      if(!queue.length){if(!spare.length)break;spare.sort((a,b)=>b.p-a.p);queue.push(spare.shift())}
       const line=queue.shift(),g=new Chess();line.h.forEach(s=>g.move(s));
       $('msg').textContent=`Working on line ${found.length+1}: move ${Math.ceil((line.h.length+1)/2)}`;
       if(line.h.length>=max||g.game_over()){$('msg').textContent=`Double-checking line ${found.length+1}`;
@@ -223,6 +225,7 @@ async function run(source,gm){
             const a=await analyse(g.fen(),uci(m));
             if(best.score-a.score<=.4){pick=m;best=a;note='Book move from ECO. ';break}}
         }
+        if(!gm&&best.score< -$('limit').value){dropped++;continue}
         const t=new Chess(g.fen());
         const m=t.move(pick?pick.san:{from:best.best.slice(0,2),to:best.best.slice(2,4),promotion:best.best[4]});
         note=`${m.san}: ${note}${reason(t,m,best.pv)} (${(me==='w'?best.score:-best.score)>0?'+':''}${((me==='w'?best.score:-best.score)||0).toFixed(1)})`;
@@ -231,10 +234,11 @@ async function run(source,gm){
         const top=moves.slice(0,Math.min(line.q,12)),sum=top.reduce((x,c)=>x+c.n,0);
         const quota=top.map(()=>1);
         for(let left=line.q-top.length;left>0;left--){let i=0;top.forEach((c,j)=>{if(c.n/sum/quota[j]>top[i].n/sum/quota[i])i=j});quota[i]++}
-        queue.unshift(...top.map((c,i)=>({...line,q:quota[i],h:[...line.h,c.san],share:line.share||(top.length>1?`${c.san} played ${Math.round(c.n/total*100)}%`:'')})));
+        for(const c of moves.slice(top.length))spare.push({...line,q:1,p:line.p*c.n/total,h:[...line.h,c.san],share:line.share||`${c.san} played ${Math.round(c.n/total*100)}%`});
+        queue.unshift(...top.map((c,i)=>({...line,q:quota[i],p:line.p*c.n/total,h:[...line.h,c.san],share:line.share||(top.length>1?`${c.san} played ${Math.round(c.n/total*100)}%`:'')})));
       }
     }
-    $('msg').textContent=found.length?`${found.length} lines ready${gm?` from ${used} games${player?` by ${player.split(',')[0]} with your colour`:''}`:''}. Tap one to see it.`+(dropped?` Dropped ${dropped} losing lines.`:''):(dropped?`All ${dropped} lines were worse than your limit.`:'No lines found from this position.');
+    $('msg').textContent=found.length?`${found.length} of ${want} lines ready${gm?` from ${used} games${player?` by ${player.split(',')[0]} with your colour`:''}`:''}. Tap one to see it.`+(dropped?` Dropped ${dropped} losing lines.`:''):(dropped?`All ${dropped} lines were worse than your limit.`:'No lines found from this position.');
   }catch(e){$('msg').textContent=(e.message||'Could not load the engine or data.')+(found.length?` Kept ${found.length} partial lines.`:'')}
   busy=false;if(lock){lock.release().catch(()=>{});lock=null}
 }
