@@ -30,6 +30,7 @@ section>*{flex:none}.row{margin:5px 0}button,select,input{padding:8px}
 <div class="row"><button id="back">Back</button><button id="reset">Reset</button><button id="flip">Flip</button><button id="open">Settings</button></div>
 <p id="opening" style="font-weight:700;margin:4px 0"></p><p id="why">Play your starting moves, then generate lines.</p>
 <div class="row"><button class="go" id="gen">Popular lines</button><button class="go" id="gm">GM analysis</button></div>
+<div class="row"><button class="go" id="bm">Book masterclass</button></div>
 <p id="msg" role="status"></p><div id="lines"></div>
 <button id="copy">Copy lines as PGN</button></section>
 <div id="set" hidden><div class="row"><label>You play<select id="me"><option value="w">White</option><option value="b">Black</option></select></label>
@@ -37,6 +38,7 @@ section>*{flex:none}.row{margin:5px 0}button,select,input{padding:8px}
 <label>Lines<select id="count"><option>4</option><option selected>8</option><option>12</option><option>20</option><option value="35">Masterclass (35)</option><option value="custom">Custom</option></select></label><label id="customBox" hidden>How many (max 100)<input id="custom" type="number" inputmode="numeric" min="1" max="100" value="100"></label></div>
 <label>Engine speed<select id="speed"><option value="200">Fast</option><option value="800">Stronger, slower</option></select></label>
 <div class="row"><label>Drop lines worse than<select id="limit"><option value="1">1 pawn</option><option value="2" selected>2 pawns</option><option value="3">3 pawns</option></select></label></div>
+<div class="row"><label>Masterclass: include replies played at least<select id="share"><option value="0.1">10%</option><option value="0.05" selected>5%</option><option value="0.02">2%</option><option value="0.01">1%</option></select></label></div>
 <label>Lichess token<input id="tok" type="password" autocomplete="off"></label>
 <div class="row"><label>Grandmaster PGN file<input type="file" id="file" accept=".pgn,.txt"></label></div>
 <button class="go" id="close">Done</button></div></main>
@@ -381,6 +383,52 @@ function add(line){
   b.onclick=()=>{if(busy)return;game.reset();line.h.forEach(x=>game.move(x));draw();$('why').innerText=line.notes.join('\n');$('why').scrollTop=0};
   $('lines').append(b);
 }
+/* Book masterclass: book moves only, one move for you, every popular reply for the opponent */
+let stopBook=false,running=false;
+async function bookMoves(fen,live){
+  const known=ecoMoves(fen),own=((await loadBook())[key(fen)]||[]).map(([san,n])=>({san,n}));
+  if(!known.length)return {moves:own.sort((a,b)=>b.n-a.n),games:true};
+  let stats=own;
+  if(!stats.length&&live.on)try{stats=await lichess(fen)}catch(e){live.on=false;live.why=e.message}
+  const ranked=stats.filter(c=>known.some(k=>k.san===c.san)).sort((a,b)=>b.n-a.n);
+  return ranked.length?{moves:ranked,games:true}:{moves:known,games:false};
+}
+async function masterclass(){
+  if(running){stopBook=true;return}
+  if(busy)return;busy=running=true;stopBook=false;awake();found=[];$('lines').innerHTML='';$('bm').textContent='Stop';
+  const start=game.history(),me=$('me').value,max=start.length+2*$('len').value,least=+$('share').value,cap=500;
+  const live={on:true,why:''},expanded=new Set(),queue=[{h:start,notes:[],share:'',p:1}];
+  try{
+    $('msg').textContent='Loading openings';await loadEco();
+    while(queue.length&&found.length<cap&&!stopBook){
+      let top=0;queue.forEach((l,i)=>{if(l.p>queue[top].p)top=i});
+      const line=queue.splice(top,1)[0],g=new Chess();line.h.forEach(x=>g.move(x));
+      const at=key(g.fen()),again=expanded.has(at);
+      let next={moves:[]};
+      if(line.h.length<max&&!g.game_over()&&!again)next=await bookMoves(g.fen(),live);
+      if(!next.moves.length){
+        if(line.h.length>start.length)add(again?{...line,share:[line.share,'Transposes into another line'].filter(Boolean).join('. ')}:line);
+        continue}
+      expanded.add(at);
+      const total=next.moves.reduce((a,c)=>a+c.n,0),share=c=>Math.round(c.n/total*100)+'%';
+      const why=c=>next.games?`${share(c)} of games`:`${share(c)} of named book variations`;
+      if(g.turn()===me){
+        const c=next.moves[0],m=g.move(c.san,{sloppy:true});
+        queue.push({...line,h:[...line.h,m.san],notes:[...line.notes,`${m.san}: book move, ${why(c)}`]});
+      }else{
+        const popular=next.moves.filter((c,i)=>!i||c.n/total>=least);
+        for(const c of popular){const t=new Chess(g.fen()),m=t.move(c.san,{sloppy:true});if(!m)continue;
+          queue.push({...line,p:line.p*c.n/total,h:[...line.h,m.san],share:popular.length>1?`${m.san}: ${why(c)}`:line.share})}
+      }
+      $('msg').textContent=`Building masterclass: ${found.length} lines so far`;
+      if(expanded.size%25===0)await sleep(0);
+    }
+    const end=stopBook?' Stopped early.':queue.length?` Reached the ${cap}-line limit, most popular first.`:'';
+    $('msg').textContent=(found.length?`${found.length} book lines ready. Tap one to see it.`:'No book moves from this position.')+end+(live.why?` Ranked by opening book, not Lichess games: ${live.why}`:'');
+  }catch(e){$('msg').textContent=(e.message||'Could not load the opening book.')+(found.length?` Kept ${found.length} lines.`:'')}
+  busy=running=false;$('bm').textContent='Book masterclass';if(lock){lock.release().catch(()=>{});lock=null}
+}
+$('bm').onclick=masterclass;
 $('count').onchange=()=>$('customBox').hidden=$('count').value!=='custom';
 $('gen').onclick=()=>run(lichess,false);
 $('gm').onclick=()=>games.length?run(gmMoves,true):($('msg').textContent='Choose a PGN file in Settings first.',$('set').hidden=false);
