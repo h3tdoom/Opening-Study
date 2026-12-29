@@ -1,2 +1,1 @@
 # Opening-Study
-goated
