@@ -170,7 +170,7 @@ async function lichess(fen){
 const key=f=>f.split(' ').slice(0,4).join(' ');
 $('file').onchange=async e=>{
   const text=(await e.target.files[0].text()).replace(/\r/g,'');games=text.split(/\n(?=\[Event )/);
-  book=null;parsed=null;sel_op.value='';sel_pl.forEach(el=>el.checked=false);limit();loading++;$('msg').textContent=games.length+' games loaded.';listOpenings();
+  book=null;parsed=null;sel_op.value='';raw=null;sel_pl.forEach(el=>el.checked=false);limit();loading++;$('msg').textContent=games.length+' games loaded.';listOpenings();
 };
 let book,bookSide,read=0,used=0,player='';
 const who=p=>{const [last,first]=(p||'').toLowerCase().split(',');return last.trim()+(first?','+first.trim()[0]:'')};
@@ -197,28 +197,41 @@ const chosen=()=>sel_pl.filter(el=>el.checked).map(el=>el.value);
 const limit=()=>{const c=chosen();sel_pl.forEach(el=>el.disabled=c.length>=3&&!el.checked);
   pl_head.textContent=c.length?c.join(', '):'Choose players (up to 3)'};
 limit();
-let loading=0;
+let loading=0,raw=null,rawFor='';
+const played=(f,c)=>{const tag=new RegExp(`\\[${c==='w'?'White':'Black'} "${f.name}\\b`,'i');return f.list.filter(g=>tag.test(g))};
 sel_pl.forEach(el=>el.onchange=async()=>{if(busy){el.checked=!el.checked;return}limit();const id=++loading,names=chosen();
-  games=[];book=parsed=null;sel_op.value='';sel_op.hidden=true;
+  games=[];raw=null;book=parsed=null;sel_op.value='';sel_op.hidden=true;
   if(!names.length){$('msg').textContent='';return}
   $('msg').textContent=`Downloading games: ${names.join(', ')}`;
   try{const files=await Promise.all(names.map(async name=>{const r=await fetch(`players/${name}.pgn`);
       if(!r.ok)throw Error(`Could not get ${name}'s games (${r.status}).`);
-      return sample((await r.text()).replace(/\r/g,'').split(/\n(?=\[Event )/))}));
+      return {name,list:(await r.text()).replace(/\r/g,'').split(/\n(?=\[Event )/)}}));
     if(id!==loading)return;
-    games=files.flat();parsed=null;await listOpenings()}
+    raw=files;rawFor='';games=files.flatMap(f=>f.list);parsed=null;await listOpenings()}
   catch(e){if(id===loading)$('msg').textContent=e.message}
 });
 per.onchange=()=>{const el=sel_pl.find(x=>x.checked);if(el&&!busy){el.onchange()}};
 /* one entry per opening; only the Sicilian is split, by the ECO code of the game */
 const SICILIAN=[[21,'Other lines'],[22,'Alapin'],[26,'Closed'],[29,'Other lines'],[31,'Rossolimo and other 2...Nc6'],[32,'Other lines'],[33,'Sveshnikov'],[39,'Accelerated Dragon'],[40,'Other lines'],[43,'Kan'],[49,'Taimanov'],[50,'Other lines'],[52,'Moscow'],[59,'Classical'],[69,'Richter-Rauzer'],[79,'Dragon'],[89,'Scheveningen'],[99,'Najdorf']];
+const SAME=[[/benko|volga/,'Benko Gambit'],[/benoni/,'Benoni Defense'],[/old indian/,'Old Indian Defense'],[/caro.?kann/,'Caro-Kann Defense'],
+  [/ruy lopez|spanish/,'Ruy Lopez'],[/nimzo.*larsen|^larsen/,'Nimzo-Larsen Attack'],[/nimzo.?indian/,'Nimzo-Indian Defense'],[/nimzow|^nimzo/,'Nimzowitsch Defense'],
+  [/king'?s indian attack/,'King\'s Indian Attack'],[/king'?s indian/,'King\'s Indian Defense'],[/queen'?s indian/,'Queen\'s Indian Defense'],[/bogo/,'Bogo-Indian Defense'],
+  [/grunfeld/,'Grünfeld Defense'],[/french/,'French Defense'],[/scandinavian|center counter/,'Scandinavian Defense'],[/petrov|petroff|russian/,'Petrov Defense'],
+  [/italian|giuoco|two knights/,'Italian Game'],[/scotch/,'Scotch Game'],[/king'?s gambit/,'King\'s Gambit'],[/pirc/,'Pirc Defense'],[/^modern/,'Modern Defense'],
+  [/alekhine/,'Alekhine Defense'],[/^reti|zukertort/,'Réti Opening'],[/dutch/,'Dutch Defense'],[/catalan/,'Catalan Opening'],[/london/,'London System'],
+  [/vienna/,'Vienna Game'],[/philidor/,'Philidor Defense'],[/trompowsky/,'Trompowsky Attack'],[/torre/,'Torre Attack'],[/^bird/,'Bird Opening'],[/^english (opening)?$|^english$/,'English Opening']];
+const sameAs=name=>{const k=name.normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/’/g,"'").toLowerCase();const hit=SAME.find(x=>x[0].test(k));return hit?hit[1]:name};
 function openingOf(code,moves){
+  const d=/^D(\d\d)/.exec(code||'');
+  if(d&&+d[1]>=6&&+d[1]<=69)return "Queen's Gambit";
   const c=/^B(\d\d)/.exec(code||'');
   if(c&&+c[1]>=20)return 'Sicilian: '+SICILIAN.find(r=>+c[1]<=r[0])[1];
   const [family,variation]=(ecoName(moves.slice(0,30)).split(',')[0]||'Other').split(': ');
-  return family.startsWith('Sicilian')?'Sicilian: '+(variation||'Other lines').replace(/ Variation$/,''):family;
+  if(/^Queen.s Gambit|^(Semi-)?Slav/.test(family))return "Queen's Gambit";
+  return family.startsWith('Sicilian')?'Sicilian: '+(variation||'Other lines').replace(/ Variation$/,''):sameAs(family);
 }
 async function index(me){
+  if(raw&&rawFor!==me+per.value){games=raw.flatMap(f=>sample(played(f,me)));rawFor=me+per.value;parsed=null;book=null}
   if(!parsed){
     const list=[],seen={},dup=new Set();
     for(let i=0;i<games.length;i++){
@@ -243,12 +256,13 @@ async function index(me){
   /* built-in players are matched by surname, using the White and Black tags */
   const surs=chosen().map(x=>x.toLowerCase()),is=p=>surs.includes(p.split(',')[0]);
   const had=c=>parsed.filter(g=>surs.length?is(c==='w'?g.w:g.b):!player||(c==='w'?g.w:g.b)===player);
-  const mine=had(me);colours=`White: ${had('w').length}, Black: ${had('b').length}. `;
+  const mine=had(me);const total=c=>raw?raw.reduce((a,f)=>a+played(f,c).length,0):had(c).length;
+  colours=`White: ${total('w')}, Black: ${total('b')}. `;
   const tally={};
   for(const g of mine)tally[g.op]=(tally[g.op]||0)+1;
   const pick=tally[sel_op.value]?sel_op.value:'';
   sel_op.replaceChildren(new Option(`All openings (${mine.length} games)`,''),
-    ...Object.entries(tally).sort((a,b)=>a[0].localeCompare(b[0])).map(([op,n])=>new Option(`${op} (${n})`,op)));
+    ...Object.entries(tally).sort((a,b)=>b[1]-a[1]).map(([op,n])=>new Option(`${op} (${n})`,op)));
   sel_op.value=pick;sel_op.hidden=false;
   if(book&&bookSide===me+pick)return;
   const map=new Map();used=0;
@@ -303,6 +317,8 @@ async function run(source,gm){
       let all=null;if(reply)try{all=await lichess(g.fen())}catch(e){offline=e.message}
       /* GM mode: most popular Lichess replies that the grandmaster has an answer to */
       let moves=reply?(all||[]).filter(c=>{const t=new Chess(g.fen());return t.move(c.san,{sloppy:true})&&book.has(key(t.fen()))}):await source(g.fen()),filler=false;
+      if(reply&&all&&moves.length)for(const c of all)if(!moves.some(m=>m.san===c.san)) /* last resort for the line count */
+        spare.push({...line,q:1,p:line.p*c.n*1e-12,h:[...line.h,c.san],share:line.share||`${c.san}, not faced in these games`});
       let out=false; /* past the player's games, or no popular reply they faced */
       if(reply&&!moves.length){moves=await source(g.fen());if(!moves.length){out=true;moves=all||[]}all=null}
       else if(gm&&!moves.length)out=true;
