@@ -39,6 +39,7 @@ section>*{flex:none}.row{margin:5px 0}button,select,input{padding:8px}
 <label>Engine speed<select id="speed"><option value="200">Fast</option><option value="800">Stronger, slower</option></select></label>
 <div class="row"><label>Drop lines worse than<select id="limit"><option value="1">1 pawn</option><option value="2" selected>2 pawns</option><option value="3">3 pawns</option></select></label></div>
 <div class="row"><label>Masterclass: include replies played at least<select id="share"><option value="0.1">10%</option><option value="0.05" selected>5%</option><option value="0.02">2%</option><option value="0.01">1%</option></select></label></div>
+<label style="display:flex;align-items:center;gap:8px"><input type="checkbox" id="fill" checked style="width:22px;height:22px;padding:0;flex:none">Lichess fill in (Book masterclass)</label>
 <label>Lichess token<input id="tok" type="password" autocomplete="off"></label>
 <div class="row"><label>Grandmaster PGN file<input type="file" id="file" accept=".pgn,.txt"></label></div>
 <button class="go" id="close">Done</button></div></main>
@@ -392,7 +393,7 @@ async function database(fen,live){
 async function masterclass(){
   if(running){stopBook=true;return}
   if(busy)return;busy=running=true;stopBook=false;awake();found=[];$('lines').innerHTML='';$('bm').textContent='Stop';
-  const start=game.history(),me=$('me').value,max=start.length+2*$('len').value,least=+$('share').value,cap=500;
+  const start=game.history(),me=$('me').value,max=start.length+2*$('len').value,least=+$('share').value,cap=500,fill=$('fill').checked;
   const want=$('count').value==='custom'?Math.min(100,Math.max(1,Math.round(+$('custom').value)||1)):+$('count').value;
   /* book: popular ECO replies, always built. spare: other popular replies, used only if short of lines */
   const live={on:true,why:''},ends=new Set(),book=[{h:start,notes:[],share:'',p:1}],spare=[];
@@ -400,13 +401,15 @@ async function masterclass(){
   const take=list=>{let top=0;list.forEach((l,i)=>{if(l.p>list[top].p)top=i});return list.splice(top,1)[0]};
   try{
     $('msg').textContent='Loading openings';await loadEco();
-    $('msg').textContent='Starting Stockfish';await engine();
+    if(fill){$('msg').textContent='Starting Stockfish';await engine()}
     while(!stopBook&&found.length<cap&&(book.length||(found.length<want&&spare.length))){
       let line=take(book.length?book:spare);
       const g=new Chess();line.h.forEach(x=>g.move(x));
       while(!stopBook&&line.h.length<max&&!g.game_over()){
         $('msg').textContent=`Building line ${found.length+1}: move ${Math.floor(line.h.length/2)+1}`;
-        const fen=g.fen(),known=ecoMoves(fen),data=await database(fen,live);
+        const fen=g.fen(),known=ecoMoves(fen);
+        if(!fill&&!known.length)break; /* book only: the line ends with the book */
+        const data=await database(fen,live);
         /* ECO moves, most played first */
         const played=data.filter(c=>known.some(k=>k.san===c.san)),main=played.length?played:known;
         const total=main.reduce((a,c)=>a+c.n,0),all=data.reduce((a,c)=>a+c.n,0);
@@ -426,7 +429,7 @@ async function masterclass(){
             const branch=(c,of,label)=>({h:[...line.h,c.san],notes:[...line.notes],p:line.p*c.n/of,share:`${c.san}: ${label}`});
             moves.slice(1).forEach(c=>(main.length&&c.n/sum>=least?book:spare).push(branch(c,sum,why(c))));
             /* popular database replies that ECO does not list */
-            if(main.length)data.filter(c=>!known.some(k=>k.san===c.san)&&c.n/all>=least).forEach(c=>spare.push(branch(c,all,`${share(c,all)} of games`)));
+            if(fill&&main.length)data.filter(c=>!known.some(k=>k.san===c.san)&&c.n/all>=least).forEach(c=>spare.push(branch(c,all,`${share(c,all)} of games`)));
           }else{ /* no data for this position: keep going with the engine */
             const a=await analyse(fen),m=new Chess(fen).move({from:a.best.slice(0,2),to:a.best.slice(2,4),promotion:a.best[4]});
             san=m.san;note=`${san}: no game data, Stockfish's choice`;
@@ -441,11 +444,13 @@ async function masterclass(){
     }
     $('msg').textContent=(found.length?`${found.length} lines ready. Tap one to see it.`:'No lines from this position.')
       +(stopBook?' Stopped early.':found.length>=cap?` Reached the ${cap}-line limit.`:found.length<want?` Ran out of popular replies before ${want}.`:'')
-      +(short?` ${short} ended early (game over).`:'')+(live.why?` Lichess unavailable: ${live.why}`:'');
+      +(short?` ${short} ended early (${fill?'game over':'book ran out'}).`:'')+(live.why?` Lichess unavailable: ${live.why}`:'');
   }catch(e){$('msg').textContent=(e.message||'Could not load the engine or data.')+(found.length?` Kept ${found.length} lines.`:'')}
   busy=running=false;$('bm').textContent='Book masterclass';if(lock){lock.release().catch(()=>{});lock=null}
 }
 $('bm').onclick=masterclass;
+$('fill').checked=localStorage.getItem('fill')!=='0';
+$('fill').onchange=()=>localStorage.setItem('fill',$('fill').checked?'1':'0');
 $('count').onchange=()=>$('customBox').hidden=$('count').value!=='custom';
 $('gen').onclick=()=>run(lichess,false);
 $('gm').onclick=()=>games.length?run(gmMoves,true):($('msg').textContent='Choose a PGN file in Settings first.',$('set').hidden=false);
