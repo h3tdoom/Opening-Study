@@ -1,0 +1,26 @@
+name: Get player games
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  get:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Download from PGN Mentor
+        run: |
+          mkdir -p players
+          for p in Capablanca Kasparov Tal Fischer Najdorf Carlsen Nakamura Sindarov Karpov Spassky Lasker Botvinnik Maroczy Morphy; do
+            curl -sfL -A "Mozilla/5.0" "https://www.pgnmentor.com/players/$p.zip" -o p.zip
+            unzip -p p.zip > "players/$p.pgn"
+            test -s "players/$p.pgn"
+          done
+          rm p.zip
+      - name: Save to the repo
+        run: |
+          git config user.name "github-actions"
+          git config user.email "github-actions@users.noreply.github.com"
+          git add players
+          git diff --cached --quiet || git commit -m "Update player games"
+          git push
