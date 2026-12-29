@@ -232,15 +232,19 @@ async function index(me){
   const had=c=>parsed.filter(g=>surs.length?is(c==='w'?g.w:g.b):!player||(c==='w'?g.w:g.b)===player);
   const mine=had(me);colours=`White: ${had('w').length}, Black: ${had('b').length}. `;
   const tally={};
-  for(const g of mine){const [family,variation]=g.op.split(': ');tally[family]=(tally[family]||0)+1;if(variation)tally[g.op]=(tally[g.op]||0)+1}
+  for(const g of mine)tally[g.op]=(tally[g.op]||0)+1;
   const pick=tally[sel_op.value]?sel_op.value:'';
+  /* one entry per variation, under its opening's heading */
+  const groups={};
+  for(const [op,n] of Object.entries(tally).sort((a,b)=>a[0].localeCompare(b[0]))){const [family,variation]=op.split(': ');
+    (groups[family]=groups[family]||[]).push(new Option(`${variation||'Other lines'} (${n})`,op))}
   sel_op.replaceChildren(new Option(`All openings (${mine.length} games)`,''),
-    ...Object.entries(tally).sort((a,b)=>a[0].localeCompare(b[0])).map(([o,n])=>new Option(`${o} (${n})`,o)));
+    ...Object.entries(groups).map(([family,options])=>{const g=document.createElement('optgroup');g.label=family;g.append(...options);return g}));
   sel_op.value=pick;sel_op.hidden=false;
   if(book&&bookSide===me+pick)return;
   const map=new Map();used=0;
   for(const g of mine){
-    if(pick&&g.op!==pick&&!g.op.startsWith(pick+': '))continue;
+    if(pick&&g.op!==pick)continue;
     used++;const w=new Chess();
     for(const san of g.moves){const k=key(w.fen());if(!map.has(k))map.set(k,{});map.get(k)[san]=(map.get(k)[san]||0)+1;w.move(san,{sloppy:true})}
   }
