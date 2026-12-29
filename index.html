@@ -199,12 +199,14 @@ async function run(source,gm){
       $('msg').textContent=`Working on line ${found.length+1}: move ${Math.ceil((line.h.length+1)/2)}`;
       if(line.h.length>=max||g.game_over()){$('msg').textContent=`Double-checking line ${found.length+1}`;
         if(gm||await safe(line.h,start.length,me))add(line);else dropped++;continue}
-      let moves=await source(g.fen()),filler=false;
+      const reply=gm&&g.turn()!==me,all=reply?await lichess(g.fen()):null;
+      /* GM mode: most popular Lichess replies that the grandmaster has an answer to */
+      let moves=reply?all.filter(c=>{const t=new Chess(g.fen());return t.move(c.san,{sloppy:true})&&book.has(key(t.fen()))}):await source(g.fen()),filler=false;
       if(gm&&!moves.length){if(line.h.length>start.length)add(line);continue}
       if(!moves.length)moves=ecoMoves(g.fen()).slice(0,1);
       if(!moves.length){const a=await analyse(g.fen()),t=new Chess(g.fen()),m=t.move({from:a.best.slice(0,2),to:a.best.slice(2,4),promotion:a.best[4]});
         moves=[{san:m.san,n:1}];filler=true}
-      const total=moves.reduce((a,m)=>a+m.n,0);
+      const total=(all||moves).reduce((a,m)=>a+m.n,0);
       if(g.turn()===me){
         let best,pick=null,note='';
         if(gm){ /* the grandmaster's most played move, never vetoed */
