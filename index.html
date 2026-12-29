@@ -233,6 +233,11 @@ async function index(me){
     }
     const top=Object.entries(seen).sort((a,b)=>b[1]-a[1]),n=list.length;
     player=n>1&&top[0]&&top[0][1]>=n*.8&&top[0][1]>(top[1]?top[1][1]:0)?top[0][0]:'';
+    /* "Scandinavian" and "Scandinavian Defense" are one opening */
+    const found_names=new Set(list.map(g=>g.op)),tidy=x=>x.replace(/’/g,"'").replace(/Defence/g,'Defense');
+    for(const g of list)g.op=tidy(g.op);
+    const names=new Set([...found_names].map(tidy));
+    for(const g of list){const full=[' Defense',' Opening',' Game'].map(x=>g.op+x).find(x=>names.has(x));if(full)g.op=full}
     parsed=list;read=n;
   }
   /* built-in players are matched by surname, using the White and Black tags */
