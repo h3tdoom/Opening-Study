@@ -88,13 +88,17 @@ function analyse(fen,only){return new Promise(ok=>{let score=0,pv=[];
   sf.postMessage('position fen '+fen);sf.postMessage('go movetime 800'+(only?' searchmoves '+only:''))})}
 const uci=m=>m.from+m.to+(m.promotion||'');
 
+const seen=new Map();
 async function lichess(fen){
+  if(seen.has(fen))return seen.get(fen);
   const t=$('tok').value.trim();if(!t)throw Error('Add your Lichess token first.');
   await sleep(1000);
-  const r=await fetch('https://explorer.lichess.org/lichess?moves=8&speeds=blitz,rapid,classical&ratings=1600,1800,2000,2200,2500&fen='+encodeURIComponent(fen),{headers:{Authorization:'Bearer '+t}});
+  const get=()=>fetch('https://explorer.lichess.org/lichess?moves=8&speeds=blitz,rapid,classical&ratings=1600,1800,2000,2200,2500&fen='+encodeURIComponent(fen),{headers:{Authorization:'Bearer '+t}});
+  let r=await get();
+  if(r.status===429){$('msg').textContent='Lichess asked us to slow down. Waiting 1 minute.';await sleep(61000);r=await get()}
   if(!r.ok)throw Error(r.status===429?'Lichess rate limit. Wait a minute.':'Lichess refused the request ('+r.status+').');
   const d=await r.json();
-  return d.moves.map(m=>({san:m.san,n:m.white+m.draws+m.black}));
+  const out=d.moves.map(m=>({san:m.san,n:m.white+m.draws+m.black}));seen.set(fen,out);return out;
 }
 const key=f=>f.split(' ').slice(0,4).join(' ');
 $('file').onchange=async e=>{
@@ -132,13 +136,14 @@ function reason(g,m,pv){
 async function run(source,gm){
   if(busy)return;busy=true;found=[];$('lines').innerHTML='';
   const start=game.history(),me=$('me').value,max=start.length+ +$('len').value;
+  let queue=[];
   try{
     $('msg').textContent='Starting Stockfish';await engine();
     if(gm)await index();
-    const queue=[{h:start,notes:[],share:''}];
+    queue=[{h:start,notes:[],share:''}];
     while(queue.length&&found.length<8){
       const line=queue.shift(),g=new Chess();line.h.forEach(s=>g.move(s));
-      $('msg').textContent=`Working: ${found.length} lines done`;
+      $('msg').textContent=`Working on line ${found.length+1}: move ${Math.ceil((line.h.length+1)/2)}`;
       if(line.h.length>=max||g.game_over()){add(line);continue}
       const moves=await source(g.fen());
       if(!moves.length){add(line);continue}
@@ -155,11 +160,11 @@ async function run(source,gm){
         queue.unshift({...line,h:[...line.h,m.san],notes:[...line.notes,note]});
       }else{
         const top=moves.slice(0,3).filter((c,i)=>!i||(c.n/total>=.1&&queue.length+found.length<7));
-        queue.push(...top.map(c=>({...line,h:[...line.h,c.san],share:line.share||(top.length>1?`${c.san} played ${Math.round(c.n/total*100)}%`:'')})));
+        queue.unshift(...top.map(c=>({...line,h:[...line.h,c.san],share:line.share||(top.length>1?`${c.san} played ${Math.round(c.n/total*100)}%`:'')})));
       }
     }
     $('msg').textContent=found.length?`${found.length} lines ready. Tap one to see it.`:'No lines found from this position.';
-  }catch(e){$('msg').textContent=e.message||'Could not load the engine or data. Check your connection.'}
+  }catch(e){queue.filter(l=>l.h.length>start.length).forEach(add);$('msg').textContent=(e.message||'Could not load the engine or data.')+(found.length?` Kept ${found.length} partial lines.`:'')}
   busy=false;
 }
 function add(line){
