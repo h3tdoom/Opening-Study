@@ -63,7 +63,6 @@ function draw(){
     h+=`<div class="sq ${(r+f)%2?'':'l'} ${last&&(last.from===s||last.to===s)?'last':''} ${sel===s?'sel':''}" data-s="${s}">${i%8?'':`<i class="r">${s[1]}</i>`}${i>55?`<i class="f">${s[0]}</i>`:''}${p?`<img alt="${p.color+p.type}" src="${P[p.color+p.type]}">`:''}</div>`}
   $('board').innerHTML=h;
 }
-
 const eco=new Map(),titles=new Map();
 /* walk the ECO lines as one tree, so each shared move is played only once */
 const ECO_URL='https://raw.githubusercontent.com/JeffML/eco.json/master/';
@@ -95,7 +94,6 @@ $('flip').onclick=()=>{flip=!flip;draw()};
 $('me').onchange=()=>{flip=$('me').value==='b';draw()};
 $('tok').value=localStorage.getItem('tok')||'';
 $('tok').onchange=()=>localStorage.setItem('tok',$('tok').value.trim());
-
 let sf,onLine;
 loadEco().then(()=>draw()).catch(e=>$('msg').textContent=e.message);
 const CDN='https://unpkg.com/stockfish@19.0.2/bin/stockfish-19-';
@@ -128,7 +126,6 @@ function analyse(fen,only,ms){const time=ms||$('speed').value||200,id=fen+only+t
     if(l.startsWith('bestmove')){const out={best:l.split(' ')[1],score,pv};done.set(id,out);ok(out)}};
   sf.postMessage('position fen '+fen);sf.postMessage('go movetime '+time+(only?' searchmoves '+only:''))})}
 const uci=m=>m.from+m.to+(m.promotion||'');
-
 const seen=new Map();let asked=0;
 async function lichess(fen){
   if(seen.has(fen))return seen.get(fen);
@@ -147,20 +144,30 @@ $('file').onchange=async e=>{
   const text=(await e.target.files[0].text()).replace(/\r/g,'');games=text.split(/\n(?=\[Event )/);
   book=null;$('msg').textContent=games.length+' games loaded.';
 };
-let book,read=0;
-async function index(){
-  if(book)return;
-  const map=new Map();read=0;
+let book,bookSide,read=0,used=0,player='';
+const who=p=>{const [last,first]=(p||'').toLowerCase().split(',');return last.trim()+(first?','+first.trim()[0]:'')};
+/* only the games in which the grandmaster had your colour */
+async function index(me){
+  if(book&&bookSide===me)return;
+  const map=new Map(),all=[],seen={};read=0;used=0;
   for(let i=0;i<games.length;i++){
     const c=new Chess();
-    if(c.load_pgn(games[i],{sloppy:true})&&c.history().length){read++;const w=new Chess();
-      for(const san of c.history().slice(0,80)){const k=key(w.fen());if(!map.has(k))map.set(k,{});map.get(k)[san]=(map.get(k)[san]||0)+1;w.move(san,{sloppy:true})}}
+    if(c.load_pgn(games[i],{sloppy:true})&&c.history().length){read++;
+      const h=c.header(),w=who(h.White),b=who(h.Black);
+      for(const n of new Set([w,b]))if(n&&n!=='?')seen[n]=(seen[n]||0)+1;
+      all.push({w,b,moves:c.history().slice(0,80)})}
     if(i%25===0){$('msg').textContent=`Reading game ${i+1} of ${games.length}`;await sleep(0)}
   }
-  book=map;
+  const top=Object.entries(seen).sort((a,b)=>b[1]-a[1])[0];
+  player=top&&read>1&&top[1]>=read*.8&&top[1]>(Object.values(seen).sort((a,b)=>b-a)[1]||0)?top[0]:'';
+  for(const g of all){
+    if(player&&(me==='w'?g.w:g.b)!==player)continue;
+    used++;const w=new Chess();
+    for(const san of g.moves){const k=key(w.fen());if(!map.has(k))map.set(k,{});map.get(k)[san]=(map.get(k)[san]||0)+1;w.move(san,{sloppy:true})}
+  }
+  book=map;bookSide=me;
 }
 const gmMoves=async fen=>Object.entries(book.get(key(fen))||{}).map(([san,n])=>({san,n})).sort((a,b)=>b.n-a.n);
-
 /* plain-language ideas read from the position, plus the engine's follow-up */
 function reason(g,m,pv){
   const why=[],names={p:'pawn',n:'knight',b:'bishop',r:'rook',q:'queen',k:'king'};
@@ -177,13 +184,6 @@ function reason(g,m,pv){
   for(const u of pv.slice(1,4)){const x=c.move({from:u.slice(0,2),to:u.slice(2,4),promotion:u[4]});if(!x)break;next.push(x.san)}
   return (why.join(', ')||'improves the position')+(next.length?'. Expected next: '+next.join(' '):'');
 }
-const GAMBITS=[['Yugoslav Attack','w','e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 g6 Be3 Bg7 f3 O-O Qd2 Nc6 Bc4'],
-['English Attack','w','e4 c5 Nf3 d6 d4 cxd4 Nxd4 Nf6 Nc3 a6 Be3 e5 Nb3 Be6 f3'],['Traxler','b','e4 e5 Nf3 Nc6 Bc4 Nf6 Ng5 Bc5'],['Rousseau Gambit','b','e4 e5 Nf3 Nc6 Bc4 f5'],['Stafford Gambit','b','e4 e5 Nf3 Nf6 Nxe5 Nc6'],['Englund Gambit','b','d4 e5'],
-['Alien Gambit','w','e4 c6 d4 d5 Nc3 dxe4 Nxe4 Nf6 Ng5 h6 Nxf7'],['Evans Gambit','w','e4 e5 Nf3 Nc6 Bc4 Bc5 b4'],['Smith-Morra Gambit','w','e4 c5 d4 cxd4 c3']];
-function gambitMap(me){const map=new Map();
-  for(const [name,c,line] of GAMBITS){if(c!==me)continue;const g=new Chess();
-    for(const san of line.split(' ')){const k=key(g.fen());if(!map.has(k))map.set(k,{san,name});g.move(san)}}
-  return map}
 async function run(source,gm){
   if(busy)return;busy=true;awake();found=[];$('lines').innerHTML='';
   const start=game.history(),me=$('me').value,max=start.length+2*$('len').value,want=$('count').value==='custom'?Math.min(100,Math.max(1,Math.round(+$('custom').value)||1)):+$('count').value;
@@ -191,45 +191,45 @@ async function run(source,gm){
   try{
     $('msg').textContent='Loading openings';await loadEco();
     $('msg').textContent='Starting Stockfish';await engine();
-    if(gm)await index();
-    const gmap=gambitMap(me);
+    if(gm)await index(me);
     queue=[{h:start,notes:[],share:'',q:want}];
-    if(gm&&!(await gmMoves((()=>{const g=new Chess();start.forEach(x=>g.move(x));return g.fen()})())).length)throw Error(`None of your ${read} readable games reach this position. Try fewer starting moves.`);
+    if(gm&&!(await gmMoves((()=>{const g=new Chess();start.forEach(x=>g.move(x));return g.fen()})())).length)throw Error(`None of the ${used} games for your colour reach this position. Try fewer starting moves.`);
     while(queue.length){
       const line=queue.shift(),g=new Chess();line.h.forEach(s=>g.move(s));
       $('msg').textContent=`Working on line ${found.length+1}: move ${Math.ceil((line.h.length+1)/2)}`;
       if(line.h.length>=max||g.game_over()){$('msg').textContent=`Double-checking line ${found.length+1}`;
-        if(await safe(line.h,start.length,me))add(line);else dropped++;continue}
+        if(gm||await safe(line.h,start.length,me))add(line);else dropped++;continue}
       let moves=await source(g.fen()),filler=false;
+      if(gm&&!moves.length){if(line.h.length>start.length)add(line);continue}
       if(!moves.length)moves=ecoMoves(g.fen()).slice(0,1);
       if(!moves.length){const a=await analyse(g.fen()),t=new Chess(g.fen()),m=t.move({from:a.best.slice(0,2),to:a.best.slice(2,4),promotion:a.best[4]});
         moves=[{san:m.san,n:1}];filler=true}
       const total=moves.reduce((a,m)=>a+m.n,0);
-      const forced=gmap.get(key(g.fen()));
-      if(forced&&g.turn()!==me)moves=[moves.find(c=>c.san===forced.san)||{san:forced.san,n:1},...moves.filter(c=>c.san!==forced.san)];
       if(g.turn()===me){
-        let only=forced&&uci(new Chess(g.fen()).move(forced.san)),best=await analyse(g.fen(),only),pick=forced||null,note='';
-        if(forced){const free=await analyse(g.fen());
-          if(free.score-best.score>$('limit').value){pick=null;only=null;best=free}else note=forced.name+' move. '}
-        if(best.score< -$('limit').value&&!only){dropped++;continue}
-        const cands=forced?[]:gm?(filler?[]:moves):ecoMoves(g.fen());
-        for(const c of cands.slice(0,3)){const t=new Chess(g.fen()),m=t.move(c.san,{sloppy:true});
-          const a=await analyse(g.fen(),uci(m));
-          if(best.score-a.score<=.4){pick=m;best=a;note=gm?`Played in ${c.n} of ${total} GM games. `:'Book move from ECO. ';break}}
-        if(!pick&&gm&&cands.length)note='Stockfish rejects the common GM moves here. ';
+        let best,pick=null,note='';
+        if(gm){ /* the grandmaster's most played move, never vetoed */
+          pick=new Chess(g.fen()).move(moves[0].san,{sloppy:true});
+          best=await analyse(g.fen(),uci(pick));
+          note=`Played in ${moves[0].n} of ${total} GM games. `;
+        }else{
+          best=await analyse(g.fen());
+          if(best.score< -$('limit').value){dropped++;continue}
+          for(const c of ecoMoves(g.fen()).slice(0,3)){const t=new Chess(g.fen()),m=t.move(c.san,{sloppy:true});
+            const a=await analyse(g.fen(),uci(m));
+            if(best.score-a.score<=.4){pick=m;best=a;note='Book move from ECO. ';break}}
+        }
         const t=new Chess(g.fen());
         const m=t.move(pick?pick.san:{from:best.best.slice(0,2),to:best.best.slice(2,4),promotion:best.best[4]});
-        if(gm&&filler&&!forced)note='No GM games here, so this is Stockfish. ';
         note=`${m.san}: ${note}${reason(t,m,best.pv)} (${(me==='w'?best.score:-best.score)>0?'+':''}${((me==='w'?best.score:-best.score)||0).toFixed(1)})`;
         queue.unshift({...line,h:[...line.h,m.san],notes:[...line.notes,note]});
       }else{
-        const top=moves.slice(0,Math.min(line.q,gm?3:12)),sum=top.reduce((x,c)=>x+c.n,0);
+        const top=moves.slice(0,Math.min(line.q,12)),sum=top.reduce((x,c)=>x+c.n,0);
         const quota=top.map(()=>1);
         for(let left=line.q-top.length;left>0;left--){let i=0;top.forEach((c,j)=>{if(c.n/sum/quota[j]>top[i].n/sum/quota[i])i=j});quota[i]++}
         queue.unshift(...top.map((c,i)=>({...line,q:quota[i],h:[...line.h,c.san],share:line.share||(top.length>1?`${c.san} played ${Math.round(c.n/total*100)}%`:'')})));
       }
     }
-    $('msg').textContent=found.length?`${found.length} lines ready${gm?` from ${read} of ${games.length} games`:''}. Tap one to see it.`+(dropped?` Dropped ${dropped} losing lines.`:''):(dropped?`All ${dropped} lines were worse than your limit.`:'No lines found from this position.');
+    $('msg').textContent=found.length?`${found.length} lines ready${gm?` from ${used} games${player?` by ${player.split(',')[0]} with your colour`:''}`:''}. Tap one to see it.`+(dropped?` Dropped ${dropped} losing lines.`:''):(dropped?`All ${dropped} lines were worse than your limit.`:'No lines found from this position.');
   }catch(e){$('msg').textContent=(e.message||'Could not load the engine or data.')+(found.length?` Kept ${found.length} partial lines.`:'')}
   busy=false;if(lock){lock.release().catch(()=>{});lock=null}
 }
