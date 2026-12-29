@@ -35,6 +35,7 @@ section>*{flex:none}.row{margin:5px 0}button,select,input{padding:8px}
 <div id="set" hidden><div class="row"><label>You play<select id="me"><option value="w">White</option><option value="b">Black</option></select></label>
 <label>Line length<select id="len"><option value="6">6 moves deep</option><option value="10" selected>10 moves deep</option><option value="14">14 moves deep</option><option value="20">20 moves deep</option></select></label>
 <label>Lines<select id="count"><option>4</option><option selected>8</option><option>12</option><option>20</option></select></label></div>
+<label>Engine speed<select id="speed"><option value="200">Fast</option><option value="800">Stronger, slower</option></select></label>
 <label>Lichess token<input id="tok" type="password" autocomplete="off"></label>
 <div class="row"><label>Grandmaster PGN file<input type="file" id="file" accept=".pgn,.txt"></label></div>
 <button class="go" id="close">Done</button></div></main>
@@ -82,24 +83,28 @@ async function engine(){
   throw Error('Stockfish did not start: '+error);
 }
 /* score is in pawns for the side to move */
-function analyse(fen,only){return new Promise(ok=>{let score=0,pv=[];
+const done=new Map();
+function analyse(fen,only){const time=$('speed').value||200,id=fen+only+time;
+  if(done.has(id))return Promise.resolve(done.get(id));
+  return new Promise(ok=>{let score=0,pv=[];
   onLine=l=>{const s=l.match(/score (cp|mate) (-?\d+)/);if(s)score=s[1]==='cp'?s[2]/100:(s[2]>0?100:-100);
     const v=l.match(/ pv (.+)/);if(v)pv=v[1].split(' ');
-    if(l.startsWith('bestmove'))ok({best:l.split(' ')[1],score,pv})};
-  sf.postMessage('position fen '+fen);sf.postMessage('go movetime 800'+(only?' searchmoves '+only:''))})}
+    if(l.startsWith('bestmove')){const out={best:l.split(' ')[1],score,pv};done.set(id,out);ok(out)}};
+  sf.postMessage('position fen '+fen);sf.postMessage('go movetime '+time+(only?' searchmoves '+only:''))})}
 const uci=m=>m.from+m.to+(m.promotion||'');
 
-const seen=new Map();
+const seen=new Map();let asked=0;
 async function lichess(fen){
   if(seen.has(fen))return seen.get(fen);
+  try{const c=JSON.parse(localStorage.getItem('lx:'+fen));if(c){seen.set(fen,c);return c}}catch(e){}
   const t=$('tok').value.trim();if(!t)throw Error('Add your Lichess token first.');
-  await sleep(1000);
+  await sleep(Math.max(0,600-(Date.now()-asked)));asked=Date.now();
   const get=()=>fetch('https://explorer.lichess.org/lichess?moves=8&speeds=blitz,rapid,classical&ratings=1600,1800,2000,2200,2500&fen='+encodeURIComponent(fen),{headers:{Authorization:'Bearer '+t}});
   let r=await get();
   if(r.status===429){$('msg').textContent='Lichess asked us to slow down. Waiting 1 minute.';await sleep(61000);r=await get()}
   if(!r.ok)throw Error(r.status===429?'Lichess rate limit. Wait a minute.':'Lichess refused the request ('+r.status+').');
   const d=await r.json();
-  const out=d.moves.map(m=>({san:m.san,n:m.white+m.draws+m.black}));seen.set(fen,out);return out;
+  const out=d.moves.map(m=>({san:m.san,n:m.white+m.draws+m.black}));seen.set(fen,out);try{localStorage.setItem('lx:'+fen,JSON.stringify(out))}catch(e){}return out;
 }
 const key=f=>f.split(' ').slice(0,4).join(' ');
 $('file').onchange=async e=>{
