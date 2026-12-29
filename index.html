@@ -145,31 +145,79 @@ async function lichess(fen){
 const key=f=>f.split(' ').slice(0,4).join(' ');
 $('file').onchange=async e=>{
   const text=(await e.target.files[0].text()).replace(/\r/g,'');games=text.split(/\n(?=\[Event )/);
-  book=null;$('msg').textContent=games.length+' games loaded.';
+  book=null;parsed=null;sel_op.value='';sel_pl.forEach(el=>el.checked=false);limit();loading++;$('msg').textContent=games.length+' games loaded.';listOpenings();
 };
 let book,bookSide,read=0,used=0,player='';
 const who=p=>{const [last,first]=(p||'').toLowerCase().split(',');return last.trim()+(first?','+first.trim()[0]:'')};
 /* only the games in which the grandmaster had your colour */
+let parsed=null,colours='';
+const sel_op=document.createElement('select');sel_op.id='gmop';sel_op.hidden=true;sel_op.style.width='100%';
+$('gm').parentNode.before(sel_op);
+/* built-in players: tick up to three */
+const pl_drop=document.createElement('details');pl_drop.style.margin='8px 0';
+const pl_head=document.createElement('summary');pl_head.style.cssText='padding:11px;border-radius:9px;border:1px solid #4a5468;background:#323949';
+const pl_box=document.createElement('div');pl_box.style.cssText='display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:8px 0;text-align:left';
+pl_drop.append(pl_head,pl_box);
+const sel_pl=['Capablanca','Kasparov','Tal','Fischer','Najdorf','Carlsen','Nakamura','Sindarov','Karpov','Spassky','Lasker','Botvinnik','Maroczy','Morphy'].map(x=>{const label=document.createElement('label'),el=document.createElement('input');
+  el.type='checkbox';el.value=x;el.style.cssText='width:22px;height:22px;padding:0;flex:none';label.style.cssText='display:flex;align-items:center;gap:8px';
+  label.append(el,x==='Nakamura'?'Hikaru Nakamura':x);pl_box.append(label);return el});
+$('file').closest('.row').before(pl_drop); /* inside Settings */
+const chosen=()=>sel_pl.filter(el=>el.checked).map(el=>el.value);
+const limit=()=>{const c=chosen();sel_pl.forEach(el=>el.disabled=c.length>=3&&!el.checked);
+  pl_head.textContent=c.length?c.join(', '):'Choose players (up to 3)'};
+limit();
+let loading=0;
+sel_pl.forEach(el=>el.onchange=async()=>{if(busy){el.checked=!el.checked;return}limit();const id=++loading,names=chosen();
+  games=[];book=parsed=null;sel_op.value='';sel_op.hidden=true;
+  if(!names.length){$('msg').textContent='';return}
+  $('msg').textContent=`Downloading games: ${names.join(', ')}`;
+  try{const files=await Promise.all(names.map(async name=>{const r=await fetch(`players/${name}.pgn`);
+      if(!r.ok)throw Error(`Could not get ${name}'s games (${r.status}).`);
+      return (await r.text()).replace(/\r/g,'').split(/\n(?=\[Event )/)}));
+    if(id!==loading)return;
+    games=files.flat();parsed=null;await listOpenings()}
+  catch(e){if(id===loading)$('msg').textContent=e.message}
+});
 async function index(me){
-  if(book&&bookSide===me)return;
-  const map=new Map(),all=[],seen={};read=0;used=0;
-  for(let i=0;i<games.length;i++){
-    const c=new Chess();
-    if(c.load_pgn(games[i],{sloppy:true})&&c.history().length){read++;
-      const h=c.header(),w=who(h.White),b=who(h.Black);
-      for(const n of new Set([w,b]))if(n&&n!=='?')seen[n]=(seen[n]||0)+1;
-      all.push({w,b,moves:c.history().slice(0,80)})}
-    if(i%25===0){$('msg').textContent=`Reading game ${i+1} of ${games.length}`;await sleep(0)}
+  if(!parsed){
+    const list=[],seen={},dup=new Set();
+    for(let i=0;i<games.length;i++){
+      const c=new Chess();
+      if(c.load_pgn(games[i],{sloppy:true})&&c.history().length){
+        const h=c.header(),w=who(h.White),b=who(h.Black);
+        for(const n of new Set([w,b]))if(n&&n!=='?')seen[n]=(seen[n]||0)+1;
+        const moves=c.history().slice(0,80),id=[w,b,h.Date,h.Round,moves.join(' ')].join('|');
+        if(dup.has(id))continue;dup.add(id);
+        list.push({w,b,moves,op:ecoName(moves.slice(0,30)).split(/[:,]/)[0]||'Other'})}
+      if(i%25===0){$('msg').textContent=`Reading game ${i+1} of ${games.length}`;await sleep(0)}
+    }
+    const top=Object.entries(seen).sort((a,b)=>b[1]-a[1]),n=list.length;
+    player=n>1&&top[0]&&top[0][1]>=n*.8&&top[0][1]>(top[1]?top[1][1]:0)?top[0][0]:'';
+    parsed=list;read=n;
   }
-  const top=Object.entries(seen).sort((a,b)=>b[1]-a[1])[0];
-  player=top&&read>1&&top[1]>=read*.8&&top[1]>(Object.values(seen).sort((a,b)=>b-a)[1]||0)?top[0]:'';
-  for(const g of all){
-    if(player&&(me==='w'?g.w:g.b)!==player)continue;
+  /* built-in players are matched by surname, using the White and Black tags */
+  const surs=chosen().map(x=>x.toLowerCase()),is=p=>surs.includes(p.split(',')[0]);
+  const had=c=>parsed.filter(g=>surs.length?is(c==='w'?g.w:g.b):!player||(c==='w'?g.w:g.b)===player);
+  const mine=had(me);colours=`White: ${had('w').length}, Black: ${had('b').length}. `;
+  const tally={};for(const g of mine)tally[g.op]=(tally[g.op]||0)+1;
+  const pick=tally[sel_op.value]?sel_op.value:'';
+  sel_op.replaceChildren(new Option(`All openings (${mine.length} games)`,''),
+    ...Object.entries(tally).sort((a,b)=>b[1]-a[1]).map(([o,n])=>new Option(`${o} (${n})`,o)));
+  sel_op.value=pick;sel_op.hidden=false;
+  if(book&&bookSide===me+pick)return;
+  const map=new Map();used=0;
+  for(const g of mine){
+    if(pick&&g.op!==pick)continue;
     used++;const w=new Chess();
     for(const san of g.moves){const k=key(w.fen());if(!map.has(k))map.set(k,{});map.get(k)[san]=(map.get(k)[san]||0)+1;w.move(san,{sloppy:true})}
   }
-  book=map;bookSide=me;
+  book=map;bookSide=me+pick;
 }
+async function listOpenings(){
+  if(!games.length||busy)return;
+  try{await loadEco();await index($('me').value);$('msg').textContent=colours+'Choose an opening, then tap GM analysis.'}catch(e){$('msg').textContent=e.message}
+}
+$('me').addEventListener('change',listOpenings);
 const gmMoves=async fen=>Object.entries(book.get(key(fen))||{}).map(([san,n])=>({san,n})).sort((a,b)=>b.n-a.n);
 /* plain-language ideas read from the position, plus the engine's follow-up */
 function reason(g,m,pv){
@@ -215,9 +263,13 @@ async function run(source,gm){
       if(g.turn()===me){
         let best,pick=null,note='';
         if(gm){ /* the grandmaster's most played move, never vetoed */
-          pick=new Chess(g.fen()).move(moves[0].san,{sloppy:true});
+          const alt=line.force&&line.force.at===line.h.length?line.force.san:'';
+          if(!alt)for(const c of moves.slice(1,3)) /* second and third choices, used only if short of lines */
+            spare.push({...line,q:1,p:line.p*c.n/total/1000,h:[...line.h],notes:[...line.notes],force:{at:line.h.length,san:c.san}});
+          const mine=moves.find(c=>c.san===alt)||moves[0];
+          pick=new Chess(g.fen()).move(mine.san,{sloppy:true});
           best=await analyse(g.fen(),uci(pick));
-          note=`Played in ${moves[0].n} of ${total} GM games. `;
+          note=`Played in ${mine.n} of ${total} GM games. `;
         }else{
           best=await analyse(g.fen());
           if(best.score< -$('limit').value){dropped++;continue}
