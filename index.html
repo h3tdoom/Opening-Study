@@ -162,6 +162,12 @@ const sel_pl=['Capablanca','Kasparov','Tal','Fischer','Najdorf','Carlsen','Nakam
   el.type='checkbox';el.value=x;el.style.cssText='width:22px;height:22px;padding:0;flex:none';label.style.cssText='display:flex;align-items:center;gap:8px';
   label.append(el,x==='Nakamura'?'Hikaru Nakamura':x);pl_box.append(label);return el});
 $('file').closest('.row').before(pl_drop); /* inside Settings */
+const per_label=document.createElement('label');per_label.textContent='Games per player to read';
+const per=document.createElement('select');
+per.append(...[200,500,1000,2000].map(n=>new Option(n,n)),new Option('All games',0));per.value=500;
+per_label.append(per);pl_drop.after(per_label);
+/* an even spread across the whole file, so early and late games are both kept */
+const sample=g=>{const n=+per.value;return !n||g.length<=n?g:Array.from({length:n},(_,i)=>g[Math.floor(i*g.length/n)])};
 const chosen=()=>sel_pl.filter(el=>el.checked).map(el=>el.value);
 const limit=()=>{const c=chosen();sel_pl.forEach(el=>el.disabled=c.length>=3&&!el.checked);
   pl_head.textContent=c.length?c.join(', '):'Choose players (up to 3)'};
@@ -173,11 +179,12 @@ sel_pl.forEach(el=>el.onchange=async()=>{if(busy){el.checked=!el.checked;return}
   $('msg').textContent=`Downloading games: ${names.join(', ')}`;
   try{const files=await Promise.all(names.map(async name=>{const r=await fetch(`players/${name}.pgn`);
       if(!r.ok)throw Error(`Could not get ${name}'s games (${r.status}).`);
-      return (await r.text()).replace(/\r/g,'').split(/\n(?=\[Event )/)}));
+      return sample((await r.text()).replace(/\r/g,'').split(/\n(?=\[Event )/))}));
     if(id!==loading)return;
     games=files.flat();parsed=null;await listOpenings()}
   catch(e){if(id===loading)$('msg').textContent=e.message}
 });
+per.onchange=()=>{const el=sel_pl.find(x=>x.checked);if(el&&!busy){el.onchange()}};
 async function index(me){
   if(!parsed){
     const list=[],seen={},dup=new Set();
